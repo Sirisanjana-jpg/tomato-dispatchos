@@ -22,7 +22,15 @@ const envSchema = z.object({
   DISPATCH_RADIUS_KM: z.coerce.number().positive().default(3),
   OFFER_TIMEOUT_SECONDS: z.coerce.number().positive().default(30),
   RIDER_OFFLINE_SECONDS: z.coerce.number().positive().default(60),
-  LOCATION_PING_INTERVAL_SECONDS: z.coerce.number().positive().default(5)
+  LOCATION_PING_INTERVAL_SECONDS: z.coerce.number().positive().default(5),
+
+  OPENAI_API_KEY: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().min(1).optional()
+  ),
+  OPENAI_MODEL: z.string().min(1).default("gpt-5.4-mini"),
+  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(12000),
+  OPENAI_MAX_TOOL_CALLS: z.coerce.number().int().min(1).max(8).default(4)
 });
 
 const result = envSchema.safeParse(process.env);
@@ -33,3 +41,4 @@ if (!result.success) {
 }
 
 export const env = result.data;
+
