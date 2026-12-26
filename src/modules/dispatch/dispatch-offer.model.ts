@@ -37,9 +37,9 @@ const dispatchOfferSchema = new Schema(
       validate: {
         validator: (ids: mongoose.Types.ObjectId[]) =>
           ids.length >= 1 &&
-          ids.length <= 10 &&
+          ids.length <= 2 &&
           new Set(ids.map(String)).size === ids.length,
-        message: "An offer must contain 1–10 unique orders."
+        message: "An offer must contain 1–2 unique orders."
       }
     },
 
@@ -48,7 +48,7 @@ const dispatchOfferSchema = new Schema(
       required: true,
       validate: {
         validator: (versions: unknown[]) =>
-          versions.length >= 1 && versions.length <= 10,
+          versions.length >= 1 && versions.length <= 2,
         message: "Every offered order must have a dispatch version."
       }
     },
@@ -65,6 +65,16 @@ const dispatchOfferSchema = new Schema(
       type: Number,
       required: true,
       min: 0
+    },
+
+    // Demand-pressure indicator; it never changes nearest-rider ordering,
+    // radius eligibility or the MongoDB capacity reservation predicate.
+    surgeMultiplier: {
+      type: Number,
+      default: 1,
+      min: 1,
+      max: 2,
+      required: true
     },
 
     status: {

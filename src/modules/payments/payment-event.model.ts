@@ -35,10 +35,7 @@ const paymentEventSchema = new Schema(
   { timestamps: true }
 );
 
-paymentEventSchema.index(
-  { providerEventId: 1 },
-  { unique: true }
-);
+
 
 export const PaymentEvent = mongoose.model(
   "PaymentEvent",

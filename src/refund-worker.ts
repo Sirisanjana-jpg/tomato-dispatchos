@@ -1,4 +1,4 @@
-import { connectDatabase, disconnectDatabase } from "./config/database.js";
+﻿import { connectDatabase, disconnectDatabase } from "./config/database.js";
 import { logger } from "./infrastructure/logger/logger.js";
 import { runRefundWorker } from "./modules/payments/refund.worker.js";
 
@@ -41,4 +41,3 @@ async function main(): Promise<void> {
 }
 
 void main();
-'@ | Set-Content -Encoding utf8 .\src\refund-worker.ts'

@@ -7,4 +7,3 @@ export const riderLocationSchema = z.object({
 }).strict();
 
 export type RiderLocationInput = z.infer<typeof riderLocationSchema>;
-'@ | Set-Content -Encoding utf8 .\src\modules\riders\location.validation.ts'

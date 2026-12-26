@@ -1,10 +1,19 @@
+
 import mongoose from "mongoose";
+import { randomUUID } from "node:crypto";
+
 import { Order } from "./order.model.js";
+import type { OrderDocument } from "./order.model.js";
+
 import { Refund } from "../payments/refund.model.js";
 import { PaymentEvent } from "../payments/payment-event.model.js";
-import { OutboxEvent } from "../../infrastructure/events/outbox-event.model.js";
-
 import { calculateRefund } from "../payments/refund-policy.js";
+
+import { Rider } from "../riders/rider.model.js";
+import { DispatchOffer } from "../dispatch/dispatch-offer.model.js";
+import { DeliveryBatch } from "../dispatch/delivery-batch.model.js";
+
+import { OutboxEvent } from "../../infrastructure/events/outbox-event.model.js";
 import { AppError } from "../../shared/errors/app-error.js";
 
 type CancellationRole = "CUSTOMER" | "RESTAURANT";
@@ -33,6 +42,348 @@ function isCancellableStatus(
   );
 }
 
+/**
+ * Reconciles dispatch state after an order has been cancelled.
+ *
+ * OFFERING:
+ * - Cancels the complete offer.
+ * - Releases the complete rider reservation.
+ * - Requeues other eligible orders in that offer.
+ *
+ * ASSIGNED:
+ * - Removes only the cancelled order from its batch.
+ * - Decrements rider activeLoad by exactly one.
+ * - Updates batch lifecycle and route version.
+ *
+ * QUEUED / NOT_STARTED:
+ * - No rider capacity changes are necessary.
+ *
+ * All operations execute in the caller's MongoDB transaction.
+ */
+async function reconcileCancelledOrderDispatch(
+  order: OrderDocument,
+  session: mongoose.ClientSession
+): Promise<void> {
+  if (order.dispatchState === "OFFERING") {
+    if (!order.dispatchOfferId) {
+      throw new AppError(
+        409,
+        "DISPATCH_OFFER_MISSING",
+        "The active dispatch offer could not be identified."
+      );
+    }
+
+    const offer = await DispatchOffer.findOne({
+      _id: order.dispatchOfferId,
+      status: "OFFERED"
+    }).session(session);
+
+    if (!offer) {
+      throw new AppError(
+        409,
+        "DISPATCH_OFFER_UNAVAILABLE",
+        "The active dispatch offer changed during cancellation."
+      );
+    }
+
+    const orderCount = offer.orderIds.length;
+
+    if (
+      orderCount < 1 ||
+      orderCount > 10 ||
+      offer.orderVersions.length !== orderCount
+    ) {
+      throw new AppError(
+        409,
+        "DISPATCH_OFFER_INVALID",
+        "The dispatch offer contains an invalid order grouping."
+      );
+    }
+
+    const cancelledOffer = await DispatchOffer.updateOne(
+      {
+        _id: offer._id,
+        status: "OFFERED"
+      },
+      {
+        $set: {
+          status: "CANCELLED",
+          respondedAt: new Date()
+        }
+      },
+      { session }
+    );
+
+    if (cancelledOffer.modifiedCount !== 1) {
+      throw new AppError(
+        409,
+        "DISPATCH_OFFER_ALREADY_ANSWERED",
+        "The dispatch offer was already answered."
+      );
+    }
+
+    const rider = await Rider.findById(offer.riderId).session(session);
+
+    if (!rider || (rider.reservedLoad ?? 0) < orderCount) {
+      throw new AppError(
+        409,
+        "RIDER_RESERVATION_INVALID",
+        "The rider reservation cannot be released safely."
+      );
+    }
+
+    const remainingReservedLoad =
+      rider.reservedLoad - orderCount;
+
+    const remainingTotalLoad =
+      (rider.activeLoad ?? 0) + remainingReservedLoad;
+
+    const nextRiderStatus =
+      rider.status === "OFFLINE" || rider.status === "SUSPENDED"
+        ? rider.status
+        : remainingTotalLoad >= rider.capacity
+          ? "BUSY"
+          : "AVAILABLE";
+
+    const riderUpdate = await Rider.updateOne(
+      {
+        _id: rider._id,
+        reservedLoad: { $gte: orderCount }
+      },
+      {
+        $inc: {
+          reservedLoad: -orderCount
+        },
+        $set: {
+          status: nextRiderStatus
+        }
+      },
+      { session }
+    );
+
+    if (riderUpdate.modifiedCount !== 1) {
+      throw new AppError(
+        409,
+        "RIDER_RESERVATION_CHANGED",
+        "The rider reservation changed during cancellation."
+      );
+    }
+
+    for (const entry of offer.orderVersions) {
+      const offeredOrderId = entry.orderId.toString();
+
+      // Never requeue the order being cancelled.
+      if (offeredOrderId === order._id.toString()) {
+        continue;
+      }
+
+      const currentVersion = entry.dispatchVersion;
+
+      if (
+        !Number.isSafeInteger(currentVersion) ||
+        currentVersion < 0
+      ) {
+        throw new AppError(
+          409,
+          "INVALID_OFFER_ORDER_VERSION",
+          "The offer contains an invalid order dispatch version."
+        );
+      }
+
+      const requeued = await Order.findOneAndUpdate(
+        {
+          _id: entry.orderId,
+          status: "READY",
+          paymentStatus: "SUCCEEDED",
+          dispatchState: "OFFERING",
+          dispatchOfferId: offer._id,
+          dispatchVersion: currentVersion
+        },
+        {
+          $set: {
+            dispatchState: "QUEUED",
+            dispatchOfferId: null
+          },
+          $inc: {
+            dispatchVersion: 1
+          }
+        },
+        {
+          returnDocument: "after",
+          session
+        }
+      );
+
+      // If another valid transition changed this order,
+      // do not requeue it.
+      if (!requeued) {
+        continue;
+      }
+
+      await OutboxEvent.create(
+        [
+          {
+            eventId: randomUUID(),
+            aggregateType: "ORDER",
+            aggregateId: requeued._id,
+            eventType: "ORDER_READY",
+            payload: {
+              orderId: requeued._id.toString(),
+              dispatchVersion: requeued.dispatchVersion
+            },
+            status: "PENDING",
+            attemptCount: 0,
+            availableAt: new Date()
+          }
+        ],
+        { session }
+      );
+    }
+  } else if (order.dispatchState === "ASSIGNED") {
+    if (!order.batchId || !order.riderId) {
+      throw new AppError(
+        409,
+        "ASSIGNED_ORDER_LINK_MISSING",
+        "The assigned order is missing its rider or batch reference."
+      );
+    }
+
+    const batch = await DeliveryBatch.findOne({
+      _id: order.batchId,
+      riderId: order.riderId
+    }).session(session);
+
+    if (!batch) {
+      throw new AppError(
+        409,
+        "DELIVERY_BATCH_NOT_FOUND",
+        "The assigned delivery batch could not be found."
+      );
+    }
+
+    const member = batch.orders.find(
+      (item) => item.orderId.toString() === order._id.toString()
+    );
+
+    if (!member || member.status !== "ASSIGNED") {
+      throw new AppError(
+        409,
+        "BATCH_MEMBERSHIP_INVALID",
+        "The order is not an active assigned member of its delivery batch."
+      );
+    }
+
+    const rider = await Rider.findById(order.riderId).session(session);
+
+    if (!rider || (rider.activeLoad ?? 0) < 1) {
+      throw new AppError(
+        409,
+        "RIDER_ACTIVE_LOAD_INVALID",
+        "The rider's active load cannot be decremented safely."
+      );
+    }
+
+    // Remove only this order from the batch.
+    member.status = "REMOVED";
+    member.removedAt = new Date();
+
+    batch.routeVersion += 1;
+
+    const remainingActiveMembers = batch.orders.filter(
+      (item) =>
+        item.status === "ASSIGNED" ||
+        item.status === "PICKED_UP"
+    );
+
+    if (remainingActiveMembers.length === 0) {
+      const hasDeliveredOrders = batch.orders.some(
+        (item) => item.status === "DELIVERED"
+      );
+
+      batch.status = hasDeliveredOrders
+        ? "COMPLETED"
+        : "CANCELLED";
+
+      if (hasDeliveredOrders) {
+        batch.completedAt = new Date();
+      }
+    }
+
+    await batch.save({ session });
+
+    const nextActiveLoad = rider.activeLoad - 1;
+
+    const nextTotalLoad =
+      nextActiveLoad + (rider.reservedLoad ?? 0);
+
+    const nextRiderStatus =
+      rider.status === "OFFLINE" || rider.status === "SUSPENDED"
+        ? rider.status
+        : nextTotalLoad >= rider.capacity
+          ? "BUSY"
+          : "AVAILABLE";
+
+    const riderUpdate = await Rider.updateOne(
+      {
+        _id: rider._id,
+        activeLoad: { $gte: 1 }
+      },
+      {
+        $inc: {
+          activeLoad: -1
+        },
+        $set: {
+          status: nextRiderStatus
+        }
+      },
+      { session }
+    );
+
+    if (riderUpdate.modifiedCount !== 1) {
+      throw new AppError(
+        409,
+        "RIDER_ACTIVE_LOAD_CHANGED",
+        "The rider's active load changed during cancellation."
+      );
+    }
+  }
+
+  // Common cleanup for OFFERING, ASSIGNED, QUEUED and NOT_STARTED.
+  // This also prevents a cancelled order from retaining stale
+  // rider, batch or offer references.
+  const clearedOrder = await Order.updateOne(
+    {
+      _id: order._id,
+      status: "CANCELLED"
+    },
+    {
+      $set: {
+        dispatchState: "NOT_STARTED",
+        dispatchOfferId: null,
+        batchId: null,
+        riderId: null
+      }
+    },
+    { session }
+  );
+
+  if (clearedOrder.modifiedCount !== 1) {
+    throw new AppError(
+      409,
+      "CANCELLED_ORDER_DISPATCH_CLEANUP_FAILED",
+      "The cancelled order's dispatch references could not be cleared."
+    );
+  }
+}
+
+/**
+ * Cancels an order and creates any applicable refund request.
+ *
+ * Order cancellation, dispatch reconciliation, refund creation
+ * and outbox events are committed in one MongoDB transaction.
+ *
+ * Refunds remain PENDING until the refund provider confirms them.
+ */
 export async function cancelOrder(input: CancelOrderInput) {
   const { orderId, userId, role } = input;
   const reason = input.reason.trim();
@@ -77,13 +428,13 @@ export async function cancelOrder(input: CancelOrderInput) {
         );
       }
 
-      // 2. Idempotency: never create another refund for an
-      // already-cancelled order.
+      // 2. Idempotency: do not create another refund or repeat
+      // dispatch reconciliation for an already-cancelled order.
       if (order.status === "CANCELLED") {
         return order;
       }
 
-      // 3. Verify that cancellation is permitted.
+      // 3. Verify cancellation is permitted.
       if (!isCancellableStatus(order.status)) {
         throw new AppError(
           409,
@@ -133,8 +484,6 @@ export async function cancelOrder(input: CancelOrderInput) {
       }
 
       // 5. Atomically cancel the order.
-      // The status and payment conditions protect against
-      // concurrent payment or restaurant status transitions.
       const refundId = new mongoose.Types.ObjectId();
 
       const updatedOrder = await Order.findOneAndUpdate(
@@ -160,7 +509,7 @@ export async function cancelOrder(input: CancelOrderInput) {
           }
         },
         {
-          new: true,
+          returnDocument: "after",
           runValidators: true,
           session
         }
@@ -174,7 +523,22 @@ export async function cancelOrder(input: CancelOrderInput) {
         );
       }
 
-      // 6. Create a refund only for a positive refund amount.
+      // 6. Reconcile rider reservations or batch membership.
+      await reconcileCancelledOrderDispatch(order, session);
+
+      // Reload after reconciliation so the returned document
+      // reflects the cleared dispatch references.
+      const finalOrder = await Order.findById(order._id).session(session);
+
+      if (!finalOrder) {
+        throw new AppError(
+          500,
+          "CANCELLED_ORDER_RELOAD_FAILED",
+          "The cancelled order could not be reloaded."
+        );
+      }
+
+      // 7. Create a refund only when a positive amount is due.
       if (
         refundCalculation.amountPaise > 0 &&
         paymentEvent
@@ -207,7 +571,7 @@ export async function cancelOrder(input: CancelOrderInput) {
           );
         }
 
-        // 7. Persist refund work in the same transaction.
+        // 8. Persist refund work in the same transaction.
         await OutboxEvent.create(
           [
             {
@@ -227,8 +591,7 @@ export async function cancelOrder(input: CancelOrderInput) {
         );
       }
 
-      // 8. Notify dispatch to invalidate old offers and reconcile
-      // rider capacity and batch membership.
+      // 9. Publish cancellation event through the outbox.
       await OutboxEvent.create(
         [
           {
@@ -247,7 +610,7 @@ export async function cancelOrder(input: CancelOrderInput) {
         { session }
       );
 
-      return updatedOrder;
+      return finalOrder;
     });
 
     if (!result) {

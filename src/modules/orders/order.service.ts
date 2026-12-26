@@ -9,6 +9,8 @@ import { AppError } from "../../shared/errors/app-error.js";
 
 import { randomUUID } from "node:crypto";
 import { OutboxEvent } from "../../infrastructure/events/outbox-event.model.js";
+import { Rider } from "../riders/rider.model.js";
+import type { UserRole } from "../auth/token.service.js";
 
 export async function createOrder(
   customerId: string,
@@ -335,4 +337,41 @@ export async function updateOrderStatus(
   } finally {
     await session.endSession();
   }
+}
+
+
+export async function getOrderForActor(userId: string, role: UserRole, orderId: string) {
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new AppError(400, "INVALID_ORDER_ID", "Order ID is invalid.");
+  }
+
+  let ownershipFilter: Record<string, unknown> = {};
+  if (role === "CUSTOMER") ownershipFilter = { customerId: userId };
+  else if (role === "RESTAURANT") ownershipFilter = { restaurantId: userId };
+  else if (role === "RIDER") {
+    const rider = await Rider.findOne({ userId }).select("_id").lean();
+    if (!rider) throw new AppError(404, "RIDER_PROFILE_NOT_FOUND", "Rider profile not found.");
+    ownershipFilter = { riderId: rider._id };
+  }
+
+  const order = await Order.findOne({ _id: orderId, ...ownershipFilter }).lean();
+  if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
+
+  return {
+    id: order._id.toString(),
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    total: order.totalPaise,
+    currency: "INR",
+    amountUnit: "PAISE",
+    items: order.items.map((item) => ({
+      name: item.name, quantity: item.quantity,
+      unitPrice: item.unitPricePaise, subtotal: item.subtotalPaise
+    })),
+    deliveryLocation: order.deliveryLocation,
+    riderId: order.riderId?.toString() ?? null,
+    batchId: order.batchId?.toString() ?? null,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt
+  };
 }

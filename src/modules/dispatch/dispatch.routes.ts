@@ -1,4 +1,4 @@
-import { Router, type RequestHandler } from "express";
+﻿import { Router, type RequestHandler } from "express";
 
 import { authenticate } from "../../middleware/authenticate.js";
 import { AppError } from "../../shared/errors/app-error.js";
@@ -9,6 +9,11 @@ import {
   rejectOffer
 } from "./dispatch.service.js";
 
+import {
+  pickupBatch,
+  deliverBatchOrder
+} from "./delivery-lifecycle.service.js";
+
 const router = Router();
 
 const requireRider: RequestHandler = (req, _res, next) => {
@@ -17,7 +22,7 @@ const requireRider: RequestHandler = (req, _res, next) => {
       new AppError(
         403,
         "RIDER_ACCESS_REQUIRED",
-        "Only authenticated riders can access dispatch offers."
+        "Only authenticated riders can access dispatch endpoints."
       )
     );
   }
@@ -25,7 +30,6 @@ const requireRider: RequestHandler = (req, _res, next) => {
   next();
 };
 
-// Every dispatch endpoint requires authentication.
 router.use(authenticate);
 router.use(requireRider);
 
@@ -35,7 +39,7 @@ router.get("/offers", async (req, res) => {
 
   res.status(200).json({
     success: true,
-    ...(typeof result === "object" && result !== null ? result : {})
+    ...result
   });
 });
 
@@ -49,7 +53,7 @@ router.post("/offers/:offerId/accept", async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Delivery offer accepted.",
-    ...(typeof result === "object" && result !== null ? result : {})
+    ...result
   });
 });
 
@@ -63,9 +67,39 @@ router.post("/offers/:offerId/reject", async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Delivery offer rejected.",
-    ...(typeof result === "object" && result !== null ? result : {})
+    ...result
   });
 });
 
+// POST /api/dispatch/batches/:batchId/pickup
+router.post("/batches/:batchId/pickup", async (req, res) => {
+  const result = await pickupBatch(
+    req.auth!.userId,
+    req.params.batchId
+  );
+
+  res.status(200).json({
+    success: true,
+    message: "Batch pickup completed.",
+    ...result
+  });
+});
+
+// POST /api/dispatch/batches/:batchId/orders/:orderId/deliver
+router.post(
+  "/batches/:batchId/orders/:orderId/deliver",
+  async (req, res) => {
+    const result = await deliverBatchOrder(
+      req.auth!.userId,
+      req.params.batchId,
+      req.params.orderId
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Order marked as delivered.",
+      ...result
+    });
+  }
+);
 export default router;
-'@ | Set-Content -Encoding UTF8 src/modules/dispatch/dispatch.routes.ts'

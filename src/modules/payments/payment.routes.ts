@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { env } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import { paymentWebhookRateLimit } from "../../middleware/rate-limit.js";
 import { processPaymentSucceeded } from "./payment.service.js";
 
 const router = Router();
@@ -56,6 +57,7 @@ function verifyPaymentSignature(
 
 router.post(
   "/webhook",
+  paymentWebhookRateLimit,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!req.rawBody) {

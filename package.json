@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --no-file-parallelism",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
@@ -13,7 +13,12 @@
     "dev:refund": "tsx watch src/refund-worker.ts",
     "start:refund": "node dist/refund-worker.js",
     "dev:rider-presence": "tsx watch src/rider-presence-worker.ts",
-    "start:rider-presence": "node dist/rider-presence-worker.js"
+    "start:rider-presence": "node dist/rider-presence-worker.js",
+    "dev:dispatch-expiry": "tsx watch src/dispatch-expiry-worker.ts",
+    "start:dispatch-expiry": "node dist/dispatch-expiry-worker.js",
+    "dev:dispatch": "tsx watch src/dispatch-worker.ts",
+    "start:dispatch": "node dist/dispatch-worker.js",
+    "simulator": "tsx scripts/simulator.ts"
   },
   "keywords": [],
   "type": "module",

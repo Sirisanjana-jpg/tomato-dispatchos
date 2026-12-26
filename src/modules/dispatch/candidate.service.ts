@@ -139,21 +139,15 @@ export async function findNearbyRiders(input: {
   );
 
   const eligibleRiders = await Rider.find({
-  _id: { $in: riderIds },
-  status: { $in: ["AVAILABLE", "BUSY"] },
-  lastSeenAt: { $gte: cutoff },
-  locationUpdatedAt: { $gte: cutoff }
-}).exec();
+    _id: { $in: riderIds },
+    status: { $in: ["AVAILABLE", "BUSY"] },
+    lastSeenAt: { $gte: cutoff },
+    locationUpdatedAt: { $gte: cutoff }
+  }).exec();
 
   const candidates: DispatchCandidate[] = [];
 
   for (const rider of eligibleRiders) {
-    if (
-  rider.status !== "AVAILABLE" &&
-  rider.status !== "BUSY"
-) {
-  continue;
-}
     const activeLoad = rider.activeLoad ?? 0;
     const reservedLoad = rider.reservedLoad ?? 0;
 
@@ -184,19 +178,17 @@ export async function findNearbyRiders(input: {
     if (distanceKm > radiusKm) {
       continue;
     }
-    if (rider.status !== "AVAILABLE" && rider.status !== "BUSY") {
-  continue;
-}
-   candidates.push({
-  riderId: rider._id.toString(),
-  userId: rider.userId.toString(),
-  distanceKm,
-  activeLoad: rider.activeLoad,
-  reservedLoad: rider.reservedLoad ?? 0,
-  capacity: rider.capacity,
-  availableSlots,
-  status: rider.status
-});
+
+    candidates.push({
+      riderId: rider._id.toString(),
+      userId: rider.userId.toString(),
+      distanceKm,
+      activeLoad,
+      reservedLoad,
+      capacity: rider.capacity,
+      availableSlots,
+      status: rider.status === "BUSY" ? "BUSY" : "AVAILABLE"
+    });
   }
 
   return candidates.sort(

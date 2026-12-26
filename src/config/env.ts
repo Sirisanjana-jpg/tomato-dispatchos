@@ -1,5 +1,4 @@
-
-import "dotenv/config";
+﻿import "dotenv/config";
 import { z } from "zod";
 
 const envSchema = z.object({
@@ -14,12 +13,11 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32),
 
   JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
-
   JWT_REFRESH_EXPIRES_IN: z.string().default("7d"),
 
   PAYMENT_WEBHOOK_SECRET: z.string().min(1),
 
-  ENABLE_EVAL_HOOKS: z.string().default("false"),
+  ENABLE_EVAL_HOOKS: z.enum(["true", "false"]).default("false"),
 
   DISPATCH_RADIUS_KM: z.coerce.number().positive().default(3),
   OFFER_TIMEOUT_SECONDS: z.coerce.number().positive().default(30),

@@ -82,4 +82,3 @@ export async function updateRiderLocation(
 
   return { rider, indexedInRedis };
 }
-'@ | Set-Content -Encoding utf8 .\src\modules\riders\location.service.ts'

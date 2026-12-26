@@ -74,7 +74,7 @@ export async function processPaymentSucceeded(
           }
         },
         {
-          new: true,
+          returnDocument: "after",
           session,
           runValidators: true
         }

@@ -5,6 +5,7 @@ import type { RequestHandler } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { authenticate } from "../../middleware/authenticate.js";
 import { validateBody } from "../../middleware/validate.js";
+import { authRateLimit } from "../../middleware/rate-limit.js";
 
 import { User } from "./user.model.js";
 import {
@@ -103,9 +104,9 @@ const meHandler: RequestHandler = async (req, res) => {
   });
 };
 
-router.post("/register", validateBody(registerSchema), registerHandler);
-router.post("/login", validateBody(loginSchema), loginHandler);
-router.post("/refresh", validateBody(refreshSchema), refreshHandler);
+router.post("/register", authRateLimit, validateBody(registerSchema), registerHandler);
+router.post("/login", authRateLimit, validateBody(loginSchema), loginHandler);
+router.post("/refresh", authRateLimit, validateBody(refreshSchema), refreshHandler);
 
 router.post("/logout", authenticate, logoutHandler);
 router.get("/me", authenticate, meHandler);

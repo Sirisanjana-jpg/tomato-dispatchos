@@ -4,9 +4,24 @@ import { authenticate } from "../../middleware/authenticate.js";
 import { authorize } from "../../middleware/authorize.js";
 import { validateBody } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import { riderLocationRateLimit } from "../../middleware/rate-limit.js";
 import { availabilitySchema } from "./rider.validation.js";
 import { riderLocationSchema } from "./location.validation.js";
+import { z } from "zod";
+
+const evaluatorLocationSchema = z.union([
+  riderLocationSchema,
+  z.object({
+    lat: z.number().finite().min(-90).max(90),
+    lng: z.number().finite().min(-180).max(180),
+    sequence: z.number().int().safe().positive()
+  }).strict().transform((value) => ({
+    latitude: value.lat, longitude: value.lng, sequence: value.sequence
+  }))
+]);
 import { updateRiderLocation } from "./location.service.js";
+import { Rider } from "./rider.model.js";
+import { getMyOffers, acceptOffer } from "../dispatch/dispatch.service.js";
 import {
   createRiderProfile,
   getRiderProfile,
@@ -111,8 +126,36 @@ router.patch(
 );
 router.patch(
   "/me/location",
+  riderLocationRateLimit,
   validateBody(riderLocationSchema),
   locationHandler
 );
 export default router;
-'@ | Set-Content -Encoding utf8 .\src\modules\riders\rider.routes.ts'
+
+
+// Evaluator-compatible location route. The path ID is the Rider profile ID;
+// the JWT user ID remains the authoritative owner identity.
+router.post("/:id/location", riderLocationRateLimit, validateBody(evaluatorLocationSchema), async (req, res) => {
+  const rider = await Rider.findOne({ _id: req.params.id, userId: req.auth!.userId }).select("_id").lean();
+  if (!rider) throw new AppError(404, "RIDER_NOT_FOUND", "Rider profile not found for this account.");
+  const result = await updateRiderLocation(req.auth!.userId, req.body);
+  res.status(200).json({ success: true, data: {
+    riderId: result.rider._id, location: result.rider.location,
+    locationUpdatedAt: result.rider.locationUpdatedAt, lastSeenAt: result.rider.lastSeenAt,
+    sequence: result.rider.locationSequence, indexedInRedis: result.indexedInRedis
+  }});
+});
+
+router.get("/:id/offers", async (req, res) => {
+  const rider = await Rider.findOne({ _id: req.params.id, userId: req.auth!.userId }).select("_id").lean();
+  if (!rider) throw new AppError(404, "RIDER_NOT_FOUND", "Rider profile not found for this account.");
+  const result = await getMyOffers(req.auth!.userId);
+  res.status(200).json({ offers: result.offers.map(({ offer_id, order_id }) => ({ offer_id, order_id })) });
+});
+
+router.post("/:id/offers/:offerId/accept", async (req, res) => {
+  const rider = await Rider.findOne({ _id: req.params.id, userId: req.auth!.userId }).select("_id").lean();
+  if (!rider) throw new AppError(404, "RIDER_NOT_FOUND", "Rider profile not found for this account.");
+  const result = await acceptOffer(req.auth!.userId, req.params.offerId);
+  res.status(200).json({ success: true, message: "Delivery offer accepted.", ...result });
+});

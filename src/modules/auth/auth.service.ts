@@ -304,7 +304,7 @@ export async function refreshTokens(
               $set: { consumedAt: now },
             },
             {
-              new: true,
+              returnDocument: "after",
               session: mongoSession,
             }
           );

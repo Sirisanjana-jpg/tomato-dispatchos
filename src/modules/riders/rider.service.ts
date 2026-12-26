@@ -46,6 +46,7 @@ export async function createRiderProfile(userId: string) {
       status: "OFFLINE",
       capacity: DEFAULT_RIDER_CAPACITY,
       activeLoad: 0,
+      reservedLoad: 0,
       location: { lat: null, lng: null },
       locationUpdatedAt: null,
       lastSeenAt: null,
@@ -107,16 +108,23 @@ export async function updateRiderAvailability(
     );
   }
 
-  if (!online && rider.activeLoad > 0) {
+  const activeLoad = rider.activeLoad ?? 0;
+  const reservedLoad = rider.reservedLoad ?? 0;
+
+  if (!online && (activeLoad > 0 || reservedLoad > 0)) {
     throw new AppError(
       409,
-      "ACTIVE_DELIVERIES",
-      "Complete or release active deliveries before going offline."
+      reservedLoad > 0 ? "PENDING_DISPATCH_OFFERS" : "ACTIVE_DELIVERIES",
+      reservedLoad > 0
+        ? "Resolve pending dispatch offers before going offline."
+        : "Complete or release active deliveries before going offline."
     );
   }
 
+  const nextTotalLoad = activeLoad + reservedLoad;
+
   const nextStatus = online
-    ? rider.activeLoad >= rider.capacity
+    ? nextTotalLoad >= rider.capacity
       ? "BUSY"
       : "AVAILABLE"
     : "OFFLINE";
@@ -126,7 +134,14 @@ export async function updateRiderAvailability(
       _id: rider._id,
       userId,
       status: { $ne: "SUSPENDED" },
-      activeLoad: rider.activeLoad
+      activeLoad,
+      capacity: rider.capacity,
+      $expr: {
+        $eq: [
+          { $ifNull: ["$reservedLoad", 0] },
+          reservedLoad
+        ]
+      }
     },
     {
       $set: { status: nextStatus }
@@ -141,18 +156,9 @@ export async function updateRiderAvailability(
     throw new AppError(
       409,
       "RIDER_STATE_CHANGED",
-      "Rider availability changed concurrently. Please retry."
-    );
-  }
-
-  if (!online && updated.activeLoad > 0) {
-    throw new AppError(
-      409,
-      "ACTIVE_DELIVERIES",
-      "Rider has active deliveries and cannot go offline."
+      "Rider availability or capacity changed concurrently. Please retry."
     );
   }
 
   return updated;
 }
-'@ | Set-Content -Encoding utf8 .\src\modules\riders\rider.service.ts'

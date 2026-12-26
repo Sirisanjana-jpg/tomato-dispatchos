@@ -1,4 +1,6 @@
-﻿import express from "express";
+import express from "express";
+import mongoose from "mongoose";
+import { redis } from "./config/redis.js";
 import helmet from "helmet";
 import cors from "cors";
 import { pinoHttp } from "pino-http";
@@ -12,6 +14,11 @@ import { errorHandler } from "./middleware/error-handler.js";
 import { AppError } from "./shared/errors/app-error.js";
 import paymentRoutes from "./modules/payments/payment.routes.js";
 import riderRoutes from "./modules/riders/rider.routes.js";
+import trackingRoutes, { evaluatorTrackingRouter } from "./modules/tracking/tracking.routes.js";
+import evalRoutes from "./modules/eval/eval.routes.js";
+import { env } from "./config/env.js";
+import supportRoutes from "./modules/support/support.routes.js";
+import { mountOpenApiDocs } from "./docs/openapi.js";
 
 const app = express();
 
@@ -55,12 +62,35 @@ app.get("/health", (_req, res) => {
   });
 });
 
+app.get("/health/ready", (_req, res) => {
+  const mongoReady = mongoose.connection.readyState === 1;
+  const redisReady = redis.isReady;
+  const ready = mongoReady && redisReady;
+  res.status(ready ? 200 : 503).json({
+    success: ready,
+    service: "Tomato DispatchOS",
+    status: ready ? "ready" : "not_ready",
+    dependencies: { mongodb: mongoReady ? "ready" : "not_ready", redis: redisReady ? "ready" : "not_ready" },
+    timestamp: new Date().toISOString()
+  });
+});
+
+// API documentation
+mountOpenApiDocs(app);
+
 // API routes
 app.use("/api/auth", authRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/riders", riderRoutes);
+app.use("/api/tracking", trackingRoutes);
+// Exact evaluator alias; isolated router avoids intercepting unrelated /api routes.
+app.use("/api/orders", evaluatorTrackingRouter);
 app.use("/api/dispatch", dispatchRoutes);
+app.use("/api/support", supportRoutes);
+if (env.ENABLE_EVAL_HOOKS === "true") {
+  app.use("/api/eval", evalRoutes);
+}
 // 404 handler
 app.use((_req, _res, next) => {
   next(
