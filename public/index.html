@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ef5b2a" />
+    <title>Tomato DispatchOS</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="/" aria-label="Tomato DispatchOS home">
+          <span class="brand-mark">T</span>
+          <span>
+            <strong>Tomato</strong>
+            <small>DispatchOS</small>
+          </span>
+        </a>
+
+        <nav class="role-nav" id="roleNav" aria-label="Role navigation">
+          <button class="nav-item active" data-role="CUSTOMER">
+            <span class="nav-icon">01</span><span>Customer</span>
+          </button>
+          <button class="nav-item" data-role="RESTAURANT">
+            <span class="nav-icon">02</span><span>Restaurant</span>
+          </button>
+          <button class="nav-item" data-role="RIDER">
+            <span class="nav-icon">03</span><span>Rider</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button class="icon-button" id="docsButton" title="Open API docs">API</button>
+          <button class="icon-button" id="themeButton" title="Toggle theme">◐</button>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <button class="menu-button" id="menuButton" aria-label="Open menu">☰</button>
+          <div>
+            <p class="eyebrow" id="roleEyebrow">CUSTOMER WORKSPACE</p>
+            <h1 id="pageTitle">Good evening</h1>
+          </div>
+          <div class="topbar-actions">
+            <span class="status-pill"><span class="live-dot"></span><span id="apiStatus">Checking</span></span>
+            <button class="avatar" id="authButton" title="Sign in">IN</button>
+          </div>
+        </header>
+
+        <section id="authPanel" class="auth-panel hidden">
+          <div class="auth-card">
+            <button class="close-button" id="closeAuth" aria-label="Close">×</button>
+            <div class="auth-tabs">
+              <button class="auth-tab active" data-auth="login">Sign in</button>
+              <button class="auth-tab" data-auth="register">Create account</button>
+            </div>
+            <form id="loginForm" class="auth-form">
+              <label>Email<input type="email" name="email" placeholder="you@example.com" required /></label>
+              <label>Password<input type="password" name="password" placeholder="Your password" required /></label>
+              <button class="primary-button" type="submit">Sign in</button>
+            </form>
+            <form id="registerForm" class="auth-form hidden">
+              <label>Name<input name="name" placeholder="Alex Morgan" minlength="2" required /></label>
+              <label>Email<input type="email" name="email" placeholder="alex@example.com" required /></label>
+              <label>Password<input type="password" name="password" minlength="12" placeholder="At least 12 characters" required /></label>
+              <button class="primary-button" type="submit">Create account</button>
+            </form>
+          </div>
+        </section>
+
+        <div id="content" class="content"></div>
+      </main>
+    </div>
+
+    <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

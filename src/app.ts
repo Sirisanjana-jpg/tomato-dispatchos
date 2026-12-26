@@ -19,6 +19,7 @@ import evalRoutes from "./modules/eval/eval.routes.js";
 import { env } from "./config/env.js";
 import supportRoutes from "./modules/support/support.routes.js";
 import { mountOpenApiDocs } from "./docs/openapi.js";
+import path from "node:path";
 
 const app = express();
 
@@ -51,6 +52,15 @@ app.use(
     }
   })
 );
+
+// Web application
+app.use(express.static(path.resolve(process.cwd(), "public")));
+app.get("/", (_req, res) => {
+  res.sendFile(path.resolve(process.cwd(), "public", "index.html"));
+});
+app.get(["/app", "/customer", "/restaurant", "/rider"], (_req, res) => {
+  res.sendFile(path.resolve(process.cwd(), "public", "index.html"));
+});
 
 // Health check
 app.get("/health", (_req, res) => {
